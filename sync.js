@@ -145,6 +145,22 @@ exportXls = async function (all) {
 };
 
 // ---------- peringatan cepat ----------
+// Popup besar saat DOUBLE (lokal, antar akun, maupun hasil dari server)
+let dupEl = null, dupT = null;
+function dupPopup(main, sub) {
+  if (dupEl) dupEl.remove(); clearTimeout(dupT);
+  dupEl = document.createElement('div');
+  dupEl.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(185,28,28,.96);color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:24px;font-family:inherit';
+  dupEl.innerHTML = '<div style="font-size:44px;font-weight:800">DOUBLE!</div><div style="font-size:22px;font-weight:700;word-break:break-all">' +
+    esc(String(main).replace(/^DOUBLE SCAN!\s*/, '')) + '</div><div style="font-size:16px;opacity:.95">' + esc(sub || '') + '</div><div style="font-size:12px;opacity:.7;margin-top:10px">ketuk untuk tutup</div>';
+  const close = () => { if (dupEl) { dupEl.remove(); dupEl = null; } clearTimeout(dupT); };
+  dupEl.addEventListener('click', e => { e.stopPropagation(); close(); });
+  document.body.appendChild(dupEl);
+  dupT = setTimeout(close, 2500);
+}
+const _banner = banner;
+banner = function (kind, main, sub) { _banner(kind, main, sub); if (kind === 'dup') dupPopup(main, sub); };
+
 // 1) Suara lebih pendek & langsung bunyi (sebelumnya dup ±2 detik)
 speak = function (text, delayMs) {
   try {
@@ -176,15 +192,22 @@ onDecode = function (code) {
 };
 // 3) Cek double lintas petugas langsung di HP (tanpa nunggu server): daftar resi hari ini ditarik berkala
 const remote = new Map();
+let kCur = 1, kDay = '', kFull = 0, kBusy = false;
 async function pullKeys() {
-  if (!sess || document.visibilityState !== 'visible') return;
+  if (!sess || kBusy || document.visibilityState !== 'visible') return;
+  kBusy = true;
   try {
-    const d = dateKey(new Date()), j = await call({ a: 'keys', d });
+    const d = dateKey(new Date()), now = Date.now();
+    const full = d !== kDay || now - kFull > 60000;           // tiap 60 dtk / ganti hari: tarik ulang penuh
+    const j = await call({ a: 'keys', d, from: full ? 1 : kCur });
     if (!j.ok || !j.keys) return;
-    remote.clear(); j.keys.forEach(k => remote.set(d + '|' + k[0], { by: k[1], t: k[2] }));
-  } catch (e) {}
+    if (j.reset) { kDay = ''; return; }                       // baris di sheet berkurang → tarik ulang penuh
+    if (full) { remote.clear(); kDay = d; kFull = now; }
+    j.keys.forEach(k => remote.set(d + '|' + k[0], { by: k[1], t: k[2] }));
+    kCur = j.n;
+  } catch (e) {} finally { kBusy = false; }
 }
-setInterval(pullKeys, 20000);
+setInterval(pullKeys, 3000);
 
 // ---------- UI tambahan ----------
 const w = document.createElement('div'); w.id = 'who'; $('ver').before(w);
