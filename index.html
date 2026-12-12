@@ -733,5 +733,6 @@ const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)'
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isIOS && !standalone) banner('idle', 'Pasang sebagai aplikasi', 'Tombol Share (kotak panah) → Add to Home Screen. Data scan di iPhone aman kalau dibuka dari ikon home screen');
 </script>
+<script defer src="sync.js"></script>
 </body>
 </html>
