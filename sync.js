@@ -65,7 +65,7 @@ function claim() { scans.forEach(x => { if (!x.u && x.c !== UNKNOWN) { x.u = ses
 function afterLogin() {
   scans = scans.filter(x => !x.u || x.u === sess.name);   // data sisa user lain di perangkat ini dibuang
   claim(); reindex(); save(); ui(); render();
-  flush().then(() => pull(viewDay));
+  flush().then(() => pull(viewDay)); pullKeys();
 }
 async function doLogout() {
   await flush();
@@ -115,6 +115,8 @@ async function pull(day) {
 const _add = addResi;
 addResi = function (code) {
   if (!sess) return;
+  const rk = dateKey(new Date()) + '|' + code, rm = remote.get(rk);
+  if (rm && !idx.has(rk)) { dupMsg({ r: code }, { by: rm.by, t: rm.t }); return; }   // sudah ada di server → langsung bunyi
   const n = scans.length; _add(code);
   if (scans.length > n) { const x = scans[scans.length - 1]; x.u = sess.name; x.p = 1; save(); flush(); }
 };
@@ -141,6 +143,48 @@ exportXls = async function (all) {
   };
   try { _ex(all); } finally { if (ok) XLSX.utils.aoa_to_sheet = oa; }
 };
+
+// ---------- peringatan cepat ----------
+// 1) Suara lebih pendek & langsung bunyi (sebelumnya dup ±2 detik)
+speak = function (text, delayMs) {
+  try {
+    if (!('speechSynthesis' in window)) return;
+    setTimeout(() => {
+      speechSynthesis.cancel();
+      const u = new SpeechSynthesisUtterance(text);
+      if (VOICE) u.voice = VOICE;
+      u.lang = VOICE ? VOICE.lang : 'id-ID'; u.rate = 1.4; u.pitch = 1.15; u.volume = 1;
+      speechSynthesis.speak(u);
+    }, delayMs);
+  } catch (e) {}
+};
+beep = function (kind) {
+  if (!soundOn) return;
+  try {
+    if (kind === 'ok') { tone(900, 0, .07, 'triangle', .9); tone(1400, .08, .1, 'triangle', .9); }
+    else if (kind === 'dup') { tone(220, 0, .16, 'sawtooth', .9); tone(160, .17, .2, 'sawtooth', .9); speak('Sudah discan', 250); }
+    else { tone(700, 0, .12, 'square', .5); speak('Tidak dikenal', 80); }
+  } catch (e) {}
+};
+// 2) Kode yang sama baru dihitung lagi setelah hilang dari kamera 0,9 detik (sebelumnya 1,5 detik)
+onDecode = function (code) {
+  const now = Date.now(), last = seen.get(code);
+  seen.set(code, now);
+  if (last && now - last < 900) return;
+  if (seen.size > 200) for (const [k, v] of seen) if (now - v > 5000) seen.delete(k);
+  handleCode(code);
+};
+// 3) Cek double lintas petugas langsung di HP (tanpa nunggu server): daftar resi hari ini ditarik berkala
+const remote = new Map();
+async function pullKeys() {
+  if (!sess || document.visibilityState !== 'visible') return;
+  try {
+    const d = dateKey(new Date()), j = await call({ a: 'keys', d });
+    if (!j.ok || !j.keys) return;
+    remote.clear(); j.keys.forEach(k => remote.set(d + '|' + k[0], { by: k[1], t: k[2] }));
+  } catch (e) {}
+}
+setInterval(pullKeys, 20000);
 
 // ---------- UI tambahan ----------
 const w = document.createElement('div'); w.id = 'who'; $('ver').before(w);
@@ -234,6 +278,6 @@ setInterval(flush, 10000);
 setInterval(() => { if (admin() && document.visibilityState === 'visible') pull(viewDay); }, 30000);   // admin: pantau live
 window.addEventListener('online', flush);
 
-if (sess) { claim(); save(); ui(); render(); flush().then(() => pull(viewDay)); }
+if (sess) { claim(); save(); ui(); render(); flush().then(() => pull(viewDay)); pullKeys(); }
 else { ui(); showLogin(); }
 })();
