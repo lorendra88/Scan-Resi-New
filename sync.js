@@ -8,7 +8,7 @@ const admin = () => !!sess && sess.role === 'admin';
 const pendN = () => scans.filter(x => x.p).length;
 const GUD = ['Jakarta', 'Surabaya'], GKEY = 'scan-resi-g';
 const curG = () => { if (!sess) return ''; if (!admin()) return sess.gudang || ''; try { return localStorage.getItem(GKEY) || 'Semua'; } catch (e) { return 'Semua'; } };
-let lastErr = '', lastPull = 0;
+let lastErr = '', lastPull = 0, stat = null;
 
 // ---------- gaya ----------
 const st = document.createElement('style');
@@ -178,7 +178,7 @@ async function pull(day) {
     if (!j.ok) return false;
     const pend = new Set(scans.filter(x => x.p).map(x => x.id));
     scans = scans.filter(x => x.p || (day !== 'all' && x.d !== day)).concat(j.rows.filter(r => !pend.has(r.id)));
-    lastPull = Date.now(); reindex(); save(); render(); return true;
+    lastPull = Date.now(); reindex(); save(); render(); pullStats(); return true;
   } catch (e) { return false; }
 }
 
@@ -193,7 +193,27 @@ addResi = function (code) {
   if (scans.length > n) { const x = scans[scans.length - 1]; x.u = sess.name; x.p = 1; x.g = curG(); save(); flush(); }
 };
 const _render = render;
-render = function () { _render(); renderPet(); who(); };
+render = function () { _render(); applyStat(); renderPet(); who(); };
+const statOk = () => admin() && stat && stat.d === viewDay && stat.g === curG();
+function applyStat() {       // admin: angka utama dari server (ringan), bukan dihitung dari daftar resi
+  if (!statOk()) return;
+  $('tTotal').textContent = stat.t; $('tSiang').textContent = stat.s; $('tSore').textContent = stat.o;
+  const names = CARRIERS.concat(Object.keys(stat.c).filter(n => !CARRIERS.includes(n)));
+  $('rekapBody').innerHTML = names.map(n => {
+    const a = stat.c[n] || { Siang: 0, Sore: 0 }, t = a.Siang + a.Sore;
+    return '<tr class="' + (t ? '' : 'zero') + '"><td>' + esc(n) + '</td><td>' + a.Siang + '</td><td>' + a.Sore + '</td><td><b>' + t + '</b></td></tr>';
+  }).join('');
+  $('rekapFoot').innerHTML = '<tr><td>TOTAL</td><td>' + stat.s + '</td><td>' + stat.o + '</td><td>' + stat.t + '</td></tr>';
+}
+async function pullStats() {
+  if (!admin()) return false;
+  const d = viewDay, g = curG();
+  try {
+    const j = await call({ a: 'stats', d });
+    if (!j.ok || !j.stat) return false;
+    stat = Object.assign(j.stat, { d, g }); lastPull = Date.now(); render(); return true;
+  } catch (e) { return false; }
+}
 const _rl = renderList;
 renderList = function (day) {
   _rl(day);
@@ -326,8 +346,9 @@ document.querySelectorAll('.tabs button').forEach(b => b.addEventListener('click
 }));
 function renderPet() {
   if (pb.hidden) return;
-  const g = {};
-  scans.filter(x => x.d === viewDay).forEach(x => { const k = x.u || '-'; (g[k] = g[k] || { Siang: 0, Sore: 0 })[x.s]++; });
+  let g = {};
+  if (statOk()) g = stat.p;
+  else scans.filter(x => x.d === viewDay).forEach(x => { const k = x.u || '-'; (g[k] = g[k] || { Siang: 0, Sore: 0 })[x.s]++; });
   const ks = Object.keys(g).sort();
   $('petBody').innerHTML = ks.length ? ks.map(k => '<tr><td>' + esc(k) + '</td><td>' + g[k].Siang + '</td><td>' + g[k].Sore + '</td><td><b>' + (g[k].Siang + g[k].Sore) + '</b></td></tr>').join('')
     : '<tr><td colspan="4" class="empty">Belum ada scan</td></tr>';
@@ -390,7 +411,8 @@ $('list').addEventListener('click', e => {
 $('viewDate').addEventListener('change', () => pull(viewDay));
 
 setInterval(flush, 10000);
-setInterval(() => { if (admin() && document.visibilityState === 'visible') pull(viewDay); }, 15000);
+setInterval(() => { if (admin() && document.visibilityState === 'visible') pullStats(); }, 30000);   // angka utama tiap 30 detik
+setInterval(() => { if (admin() && document.visibilityState === 'visible') pull(viewDay); }, 60000);  // detail lengkap tiap 1 menit
 const wake = () => { if (sess && document.visibilityState === 'visible') { flush().then(() => pull(viewDay)); pullKeys(); } };
 document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake);   // admin: pantau live
 window.addEventListener('online', flush);
