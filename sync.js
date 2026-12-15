@@ -316,6 +316,7 @@ function mk(id, txt, fn) {
   b.onclick = () => { $('menu').hidden = true; fn(); }; $('menu').appendChild(b); return b;
 }
 mk('mUsers', '👥 Kelola pengguna', openUsers);
+mk('mImp', '📥 Import dari Excel', openImport);
 mk('mPass', '🔑 Ganti password saya', async () => {
   const p = prompt('Password baru (min 4 karakter):'); if (!p) return;
   try { const j = await call({ a: 'upass', p }); alert(j.ok ? 'Password diganti' : (j.err || 'Gagal')); } catch (e) { alert('Gagal terhubung'); }
@@ -355,8 +356,52 @@ function renderPet() {
 }
 function ui() {
   gs.hidden = !admin(); if (admin()) gs.value = curG();
-  $('mUsers').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !admin();
+  $('mUsers').hidden = !admin(); $('mImp').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !admin();
   who();
+}
+
+async function openImport() {
+  let us = []; try { const j = await call({ a: 'ulist' }); us = (j.users || []).filter(u => u.peran !== 'admin'); } catch (e) {}
+  const o = overlay('<h2>Import dari Excel</h2><p style="color:var(--muted);font-size:13px">Pilih file Excel hasil export aplikasi (sheet Detail). Resi yang sudah ada di server dilewati.</p>' +
+    '<input id="imF" type="file" accept=".xlsx,.xls" multiple>' +
+    '<select id="imG">' + GUD.map(g => '<option>Gudang ' + g + '</option>').join('') + '</select>' +
+    '<select id="imU"><option value="">Petugas: ikut kolom Petugas di file</option>' + us.map(u => '<option value="' + esc(u.nama) + '">Petugas: ' + esc(u.nama) + '</option>').join('') + '</select>' +
+    '<div class="err" style="white-space:pre-line;color:var(--text)"></div><button id="imGo" class="pri" type="button">Import</button><button id="imX" type="button">Tutup</button>');
+  const msg = t => { o.querySelector('.err').textContent = t; }, btn = o.querySelector('#imGo');
+  o.querySelector('#imX').onclick = () => o.remove();
+  btn.onclick = async () => {
+    const files = [...o.querySelector('#imF').files], g = o.querySelector('#imG').value.replace('Gudang ', ''), u = o.querySelector('#imU').value;
+    if (!files.length) { msg('Pilih file Excel dulu'); return; }
+    if (typeof XLSX === 'undefined') { msg('Library Excel belum termuat, cek internet'); return; }
+    let added = 0, exist = 0, bad = 0; btn.disabled = true;
+    try {
+      for (const f of files) {
+        msg('Membaca ' + f.name + '…');
+        const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+        const ws = wb.Sheets['Detail'] || wb.Sheets[wb.SheetNames[wb.SheetNames.length - 1]];
+        const rows = XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+        const hi = rows.findIndex(r => r.some(c => String(c).trim() === 'No Resi'));
+        if (hi < 0) { bad += rows.length; continue; }
+        const H = rows[hi].map(c => String(c).trim()), ix = n => H.indexOf(n), items = [];
+        rows.slice(hi + 1).forEach(r => {
+          const resi = String(r[ix('No Resi')] || '').trim().toUpperCase().replace(/\s+/g, ''), d = String(r[ix('Tanggal')] || '').trim(), t = String(r[ix('Jam')] || '00:00:00').trim();
+          const c = detectCarrier(resi);
+          if (!resi || c === UNKNOWN || !/^\d{4}-\d{2}-\d{2}$/.test(d)) { bad++; return; }
+          const hh = parseInt(t.slice(0, 2), 10);
+          items.push({ r: resi, d, t, s: (isNaN(hh) || hh < SPLIT_HOUR) ? 'Siang' : 'Sore', c, u: u || (ix('Petugas') >= 0 ? String(r[ix('Petugas')] || '').trim() : '') });
+        });
+        for (let i = 0; i < items.length; i += 300) {
+          const j = await call({ a: 'import', g, u, items: items.slice(i, i + 300) });
+          if (!j.ok) throw new Error(j.err || 'gagal');
+          added += j.added; exist += j.exist; bad += j.invalid;
+          msg('Mengirim ' + f.name + ' … ' + Math.min(i + 300, items.length) + '/' + items.length);
+        }
+      }
+      msg('Selesai.\nDitambahkan: ' + added + '\nSudah ada di server: ' + exist + '\nDilewati (bukan resi / tanggal salah): ' + bad);
+      pull(viewDay);
+    } catch (e) { msg('Gagal: ' + (e && e.message || e)); }
+    btn.disabled = false;
+  };
 }
 
 async function openUsers() {
