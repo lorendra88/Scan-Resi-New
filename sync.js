@@ -6,6 +6,9 @@ const SK = 'scan-resi-sess';
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (e) {}
 const admin = () => !!sess && sess.role === 'admin';
 const pendN = () => scans.filter(x => x.p).length;
+const GUD = ['Jakarta', 'Surabaya'], GKEY = 'scan-resi-g';
+const curG = () => { if (!sess) return ''; if (!admin()) return sess.gudang || ''; try { return localStorage.getItem(GKEY) || 'Semua'; } catch (e) { return 'Semua'; } };
+let lastErr = '', lastPull = 0;
 
 // ---------- gaya ----------
 const st = document.createElement('style');
@@ -89,10 +92,14 @@ function overlay(html) {
 
 // ---------- panggilan server ----------
 async function call(b) {
-  const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify(Object.assign({ tok: sess && sess.tok }, b)) });
-  const j = await r.json();
-  if (j.err === 'auth') { sess = null; try { localStorage.removeItem(SK); } catch (e) {} showLogin('Sesi habis, silakan masuk lagi'); throw new Error('auth'); }
-  return j;
+  const ctl = new AbortController(), tm = setTimeout(() => ctl.abort(), 25000);   // jangan menggantung selamanya
+  try {
+    const r = await fetch(API_URL, { method: 'POST', signal: ctl.signal, body: JSON.stringify(Object.assign({ tok: sess && sess.tok, g: curG() }, b)) });
+    const j = await r.json();
+    if (j.err === 'auth') { sess = null; try { localStorage.removeItem(SK); } catch (e) {} showLogin('Sesi habis, silakan masuk lagi'); throw new Error('auth'); }
+    if (j.g && sess && !admin() && sess.gudang !== j.g) { sess.gudang = j.g; try { localStorage.setItem(SK, JSON.stringify(sess)); } catch (e) {} }
+    return j;
+  } finally { clearTimeout(tm); }
 }
 
 // ---------- login ----------
@@ -113,7 +120,7 @@ function showLogin(msg) {
       const j = await r.json();
       if (!j.ok) err.textContent = j.err || 'Gagal masuk';
       else {
-        sess = { tok: j.tok, name: j.name, role: j.role };
+        sess = { tok: j.tok, name: j.name, role: j.role, gudang: j.gudang || '' };
         try { localStorage.setItem(SK, JSON.stringify(sess)); } catch (e) {}
         lg.remove(); lg = null; afterLogin(); return;
       }
@@ -124,7 +131,7 @@ function showLogin(msg) {
   [N, P].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }));
   setTimeout(() => N.focus(), 50);
 }
-function claim() { scans.forEach(x => { if (!x.u && x.c !== UNKNOWN) { x.u = sess.name; x.p = 1; } }); }
+function claim() { if (admin() && curG() === 'Semua') return; scans.forEach(x => { if (!x.u && x.c !== UNKNOWN) { x.u = sess.name; x.p = 1; x.g = curG(); } }); }
 function afterLogin() {
   scans = scans.filter(x => !x.u || x.u === sess.name);   // data sisa user lain di perangkat ini dibuang
   claim(); reindex(); save(); ui(); render();
@@ -148,10 +155,11 @@ async function flush() {
   try {
     for (;;) {
       scans.forEach(x => { if (x.p && x.c === UNKNOWN) delete x.p; });
-      const items = scans.filter(x => x.p).slice(0, 100);
+      const items = scans.filter(x => x.p && (!admin() || x.g === curG())).slice(0, 100);
       if (!items.length) break;
       const j = await call({ a: 'add', items: items.map(x => ({ id: x.id, r: x.r, c: x.c, d: x.d, t: x.t, s: x.s })) });
-      if (!j.ok || !j.res) break;
+      if (!j.ok || !j.res) { lastErr = j.err || 'server'; break; }
+      lastErr = '';
       let progressed = false;
       items.forEach(x => {
         const s = j.res[x.id]; if (!s) return; progressed = true;
@@ -161,7 +169,7 @@ async function flush() {
       reindex(); save(); render();
       if (!progressed) break;
     }
-  } catch (e) {} finally { busy = false; }
+  } catch (e) { if (!e || e.message !== 'auth') lastErr = (e && e.name === 'AbortError') ? 'server lambat' : 'offline'; } finally { busy = false; }
 }
 async function pull(day) {
   if (!sess) return false;
@@ -170,7 +178,7 @@ async function pull(day) {
     if (!j.ok) return false;
     const pend = new Set(scans.filter(x => x.p).map(x => x.id));
     scans = scans.filter(x => x.p || (day !== 'all' && x.d !== day)).concat(j.rows.filter(r => !pend.has(r.id)));
-    reindex(); save(); render(); return true;
+    lastPull = Date.now(); reindex(); save(); render(); return true;
   } catch (e) { return false; }
 }
 
@@ -178,10 +186,11 @@ async function pull(day) {
 const _add = addResi;
 addResi = function (code) {
   if (!sess) return;
+  if (admin() && curG() === 'Semua') { banner('bad', 'Pilih gudang dulu', 'Admin harus memilih Jakarta atau Surabaya sebelum scan'); beep('unk'); return; }
   const rk = dateKey(new Date()) + '|' + code, rm = remote.get(rk);
   if (rm && !idx.has(rk)) { dupMsg({ r: code }, { by: rm.by, t: rm.t }); return; }   // sudah ada di server → langsung bunyi
   const n = scans.length; _add(code);
-  if (scans.length > n) { const x = scans[scans.length - 1]; x.u = sess.name; x.p = 1; save(); flush(); }
+  if (scans.length > n) { const x = scans[scans.length - 1]; x.u = sess.name; x.p = 1; x.g = curG(); save(); flush(); }
 };
 const _render = render;
 render = function () { _render(); renderPet(); who(); };
@@ -192,16 +201,16 @@ renderList = function (day) {
   document.querySelectorAll('#list li').forEach(li => {
     const b = li.querySelector('[data-del]'); if (!b) return;
     const x = scans.find(s => s.id === b.dataset.del), sm = li.querySelector('.r small');
-    if (x && x.u && sm) sm.textContent += ' · ' + x.u;
+    if (x && x.u && sm) sm.textContent += ' · ' + x.u + (x.g && curG() === 'Semua' ? ' · ' + x.g : '');
   });
 };
 const _ex = exportXls;
 exportXls = async function (all) {
   await flush(); await pull(all ? 'all' : viewDay);
-  const u = new Map(scans.map(x => [x.d + '|' + x.r, x.u || '']));
+  const u = new Map(scans.map(x => [x.d + '|' + x.r, [x.u || '', x.g || '']]));
   const ok = typeof XLSX !== 'undefined', oa = ok && XLSX.utils.aoa_to_sheet;
   if (ok) XLSX.utils.aoa_to_sheet = function (a) {      // tambah kolom Petugas di sheet Detail
-    if (a && a[0] && a[0][0] === 'No' && a[0][5] === 'No Resi') a = a.map((r, i) => r.concat(i ? (u.get(r[1] + '|' + r[5]) || '') : 'Petugas'));
+    if (a && a[0] && a[0][0] === 'No' && a[0][5] === 'No Resi') a = a.map((r, i) => r.concat(i ? (u.get(r[1] + '|' + r[5]) || ['', '']) : ['Petugas', 'Gudang']));
     return oa.call(this, a);
   };
   try { _ex(all); } finally { if (ok) XLSX.utils.aoa_to_sheet = oa; }
@@ -276,8 +285,11 @@ setInterval(pullKeys, 3000);
 const w = document.createElement('div'); w.id = 'who'; $('ver').before(w);
 function who() {
   if (!sess) { w.textContent = ''; return; }
-  const p = pendN();
-  w.textContent = '👤 ' + sess.name + ' (' + (admin() ? 'admin' : 'user') + ') · ' + (p ? '⏳ ' + p + ' belum terkirim' : '✓ tersinkron');
+  const p = pendN(), g = curG();
+  let t = '👤 ' + sess.name + ' (' + (admin() ? 'admin' : 'user') + ')' + (!admin() && g ? ' · 📍 ' + g : '');
+  t += p ? ' · ⏳ ' + p + ' belum terkirim' + (lastErr ? ' (⚠ ' + lastErr + ')' : '') : ' · ✓ tersinkron';
+  if (admin() && lastPull) t += ' · 🔄 ' + new Date(lastPull).toTimeString().slice(0, 8);
+  w.textContent = t;
 }
 function mk(id, txt, fn) {
   const b = document.createElement('button'); b.id = id; b.type = 'button'; b.textContent = txt;
@@ -288,7 +300,16 @@ mk('mPass', '🔑 Ganti password saya', async () => {
   const p = prompt('Password baru (min 4 karakter):'); if (!p) return;
   try { const j = await call({ a: 'upass', p }); alert(j.ok ? 'Password diganti' : (j.err || 'Gagal')); } catch (e) { alert('Gagal terhubung'); }
 });
+mk('mRef', '🔄 Segarkan data', () => { flush().then(() => pull(viewDay)); });
 mk('mOut', '🚪 Keluar', doLogout);
+const gs = document.createElement('select'); gs.id = 'gSel'; gs.style.cssText = 'flex:none;margin-bottom:8px;font-weight:600';
+gs.innerHTML = '<option value="Semua">📍 Semua gudang</option>' + GUD.map(g => '<option value="' + g + '">📍 Gudang ' + g + '</option>').join('');
+document.querySelector('.stats').before(gs);
+gs.onchange = () => {
+  try { localStorage.setItem(GKEY, gs.value); } catch (e) {}
+  remote.clear(); kDay = ''; claim(); who();
+  pull(viewDay).then(pullKeys);
+};
 
 const tb = document.createElement('button'); tb.id = 'tabPet'; tb.type = 'button'; tb.textContent = 'Per Petugas'; tb.hidden = true;
 document.querySelector('.tabs').appendChild(tb);
@@ -312,6 +333,7 @@ function renderPet() {
     : '<tr><td colspan="4" class="empty">Belum ada scan</td></tr>';
 }
 function ui() {
+  gs.hidden = !admin(); if (admin()) gs.value = curG();
   $('mUsers').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !admin();
   who();
 }
@@ -320,12 +342,14 @@ async function openUsers() {
   const o = overlay('<h2>Kelola Pengguna</h2><div id="ul">Memuat…</div>' +
     '<input id="nN" placeholder="Nama baru" autocapitalize="none"><input id="nP" placeholder="Password (min 4)">' +
     '<select id="nR"><option value="user">user (pekerja)</option><option value="admin">admin</option></select>' +
+    '<select id="nG">' + GUD.map(g => '<option>' + g + '</option>').join('') + '</select>' +
     '<div class="err"></div><button id="nAdd" class="pri" type="button">Tambah pengguna</button><button id="nX" type="button">Tutup</button>');
   const err = o.querySelector('.err'), ul = o.querySelector('#ul');
   async function load() {
     try {
       const j = await call({ a: 'ulist' });
       ul.innerHTML = j.users.map(u => '<div class="urow"><span><b>' + esc(u.nama) + '</b> · ' + esc(u.peran) + '</span>' +
+        (u.peran === 'admin' ? '' : '<select data-gs="' + esc(u.nama) + '">' + GUD.map(g => '<option' + (g === u.gudang ? ' selected' : '') + '>' + g + '</option>').join('') + '</select>') +
         '<button data-pw="' + esc(u.nama) + '">Reset PW</button><button class="danger" data-rm="' + esc(u.nama) + '">Hapus</button></div>').join('');
     } catch (e) { ul.textContent = 'Gagal memuat'; }
   }
@@ -334,7 +358,7 @@ async function openUsers() {
     try {
       if (t.id === 'nX') { o.remove(); return; }
       if (t.id === 'nAdd') {
-        const j = await call({ a: 'uadd', n: o.querySelector('#nN').value, p: o.querySelector('#nP').value, r: o.querySelector('#nR').value });
+        const j = await call({ a: 'uadd', n: o.querySelector('#nN').value, p: o.querySelector('#nP').value, r: o.querySelector('#nR').value, g: o.querySelector('#nG').value });
         if (!j.ok) err.textContent = j.err; else { o.querySelector('#nN').value = ''; o.querySelector('#nP').value = ''; load(); }
       } else if (t.dataset.rm) {
         if (confirm('Hapus pengguna ' + t.dataset.rm + '? (data scan-nya tetap ada)')) { const j = await call({ a: 'udel', n: t.dataset.rm }); if (!j.ok) err.textContent = j.err; load(); }
@@ -343,6 +367,10 @@ async function openUsers() {
         if (p) { const j = await call({ a: 'upass', n: t.dataset.pw, p }); err.textContent = j.ok ? '' : j.err; if (j.ok) alert('Password diganti'); }
       }
     } catch (x) { err.textContent = 'Gagal terhubung ke server'; }
+  });
+  o.addEventListener('change', async e => {
+    const t = e.target; if (!t.dataset || !t.dataset.gs) return;
+    try { const j = await call({ a: 'ugud', n: t.dataset.gs, g: t.value }); err.textContent = j.ok ? '' : j.err; } catch (x) { err.textContent = 'Gagal terhubung ke server'; }
   });
   load();
 }
@@ -356,12 +384,15 @@ $('rsGo').addEventListener('click', () => {      // capture: jalan sebelum handl
 }, true);
 $('list').addEventListener('click', e => {
   const id = e.target.dataset && e.target.dataset.del; if (!id) return;
-  setTimeout(() => { if (!scans.some(x => x.id === id)) call({ a: 'del', id }).catch(() => {}); }, 50);
-});
+  const g = (scans.find(x => x.id === id) || {}).g;
+  setTimeout(() => { if (!scans.some(x => x.id === id)) call({ a: 'del', id, g }).catch(() => {}); }, 50);
+}, true);
 $('viewDate').addEventListener('change', () => pull(viewDay));
 
 setInterval(flush, 10000);
-setInterval(() => { if (admin() && document.visibilityState === 'visible') pull(viewDay); }, 30000);   // admin: pantau live
+setInterval(() => { if (admin() && document.visibilityState === 'visible') pull(viewDay); }, 15000);
+const wake = () => { if (sess && document.visibilityState === 'visible') { flush().then(() => pull(viewDay)); pullKeys(); } };
+document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake);   // admin: pantau live
 window.addEventListener('online', flush);
 
 if (sess) { claim(); save(); ui(); render(); flush().then(() => pull(viewDay)); pullKeys(); }
