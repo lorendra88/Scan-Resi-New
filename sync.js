@@ -301,6 +301,96 @@ async function pullKeys() {
 }
 setInterval(pullKeys, 3000);
 
+// ---------- tema yang diatur admin (berlaku untuk semua) ----------
+const TK = 'scan-resi-theme', HEX = /^#[0-9a-f]{6}$/i;
+let themeV = '0', bgEl = null;
+const themeSt = document.createElement('style'); document.head.appendChild(themeSt);
+const lum = h => { const n = parseInt(h.slice(1), 16); return (0.299 * (n >> 16 & 255) + 0.587 * (n >> 8 & 255) + 0.114 * (n & 255)) / 255; };
+function applyTheme(t, img) {
+  t = t || {}; const v = []; let css = '';
+  if (HEX.test(t.bg || '')) v.push('--bg:' + t.bg);
+  if (HEX.test(t.card || '')) v.push('--card:' + t.card);
+  if (HEX.test(t.text || '')) v.push('--text:' + t.text);
+  if (HEX.test(t.accent || '')) v.push('--pri:' + t.accent, '--gold:' + t.accent, '--btn-fg:' + (lum(t.accent) > .6 ? '#111111' : '#ffffff'));
+  if (v.length) css += ':root{' + v.join(';') + ';--muted:color-mix(in srgb,var(--text) 55%,var(--card));--line:color-mix(in srgb,var(--text) 13%,var(--card))}';
+  if (img && /^data:image\//.test(img)) {
+    if (!bgEl) { bgEl = document.createElement('div'); bgEl.style.cssText = 'position:fixed;inset:0;z-index:-1;background-size:cover;background-position:center;background-repeat:no-repeat'; document.body.prepend(bgEl); }
+    const d = Math.max(0, Math.min(80, Number(t.dim) || 0)) / 100;
+    bgEl.style.backgroundImage = 'linear-gradient(rgba(0,0,0,' + d + '),rgba(0,0,0,' + d + ')),url("' + img + '")'; bgEl.style.display = 'block';
+    css += 'html{background:var(--bg)}body{background:transparent!important}.tabs{background:var(--card);padding:0 14px;border-radius:14px}';
+  } else if (bgEl) bgEl.style.display = 'none';
+  themeSt.textContent = css;
+}
+function saveThemeCache(ver, t, img) { themeV = ver; try { localStorage.setItem(TK, JSON.stringify({ v: ver, t, i: img })); } catch (e) {} }
+async function loadTheme() {
+  try {
+    const r = await fetch(API_URL, { method: 'POST', body: JSON.stringify({ a: 'theme', v: themeV }) });
+    const j = await r.json(); if (!j.ok || j.same) return;
+    applyTheme(j.theme, j.img); saveThemeCache(j.ver, j.theme, j.img);
+  } catch (e) {}
+}
+try { const c = JSON.parse(localStorage.getItem(TK) || 'null'); if (c) { themeV = c.v || '0'; applyTheme(c.t, c.i); } } catch (e) {}
+loadTheme(); setInterval(loadTheme, 120000);
+
+function readImg(file) {
+  return new Promise((res, rej) => {
+    const fr = new FileReader();
+    fr.onerror = () => rej(new Error('File tidak terbaca'));
+    fr.onload = () => {
+      const im = new Image();
+      im.onerror = () => rej(new Error('Gambar tidak terbaca'));
+      im.onload = () => {
+        const k = Math.min(1, 1280 / Math.max(im.width, im.height)), c = document.createElement('canvas');
+        c.width = Math.round(im.width * k); c.height = Math.round(im.height * k);
+        c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+        let q = .72, d = c.toDataURL('image/jpeg', q);
+        while (d.length > 600000 && q > .3) { q -= .1; d = c.toDataURL('image/jpeg', q); }
+        d.length > 850000 ? rej(new Error('Gambar terlalu besar, pilih yang lebih kecil')) : res(d);
+      };
+      im.src = fr.result;
+    };
+    fr.readAsDataURL(file);
+  });
+}
+function openTheme() {
+  let saved = {}; try { saved = JSON.parse(localStorage.getItem(TK) || 'null') || {}; } catch (e) {}
+  const t0 = saved.t || {}, cs = getComputedStyle(document.documentElement);
+  const col = (k, v, fb) => HEX.test(t0[k] || '') ? t0[k] : (HEX.test(cs.getPropertyValue(v).trim()) ? cs.getPropertyValue(v).trim() : fb);
+  const o = overlay('<h2>Tampilan</h2><p style="color:var(--muted);font-size:13px">Berlaku untuk semua pengguna setelah disimpan.</p>' +
+    '<label>Warna utama (tombol, kartu Total)</label><input type="color" id="tA" style="height:44px;padding:3px">' +
+    '<label>Warna latar halaman</label><input type="color" id="tB" style="height:44px;padding:3px">' +
+    '<label>Warna kartu</label><input type="color" id="tC" style="height:44px;padding:3px">' +
+    '<label>Warna teks</label><input type="color" id="tD" style="height:44px;padding:3px">' +
+    '<label>Gambar latar (dari galeri / file)</label><input type="file" id="tF" accept="image/*">' +
+    '<label>Gelapkan gambar: <b id="tdv"></b>%</label><input type="range" id="tR" min="0" max="80">' +
+    '<button id="tClr" type="button">Hapus gambar latar</button><div class="err" style="color:var(--text)"></div>' +
+    '<button id="tSave" class="pri" type="button">Simpan untuk semua</button><button id="tRst" type="button">Kembalikan tampilan awal</button><button id="tX" type="button">Tutup</button>');
+  const $o = id => o.querySelector(id), msg = m => { $o('.err').textContent = m; };
+  $o('#tA').value = col('accent', '--pri', '#1f2937'); $o('#tB').value = col('bg', '--bg', '#f6f5f2');
+  $o('#tC').value = col('card', '--card', '#ffffff'); $o('#tD').value = col('text', '--text', '#1a1c22');
+  $o('#tR').value = Number(t0.dim == null ? 35 : t0.dim); $o('#tdv').textContent = $o('#tR').value;
+  let mode = 'keep', newImg = '';
+  const cur = () => ({ accent: $o('#tA').value, bg: $o('#tB').value, card: $o('#tC').value, text: $o('#tD').value, dim: Number($o('#tR').value) });
+  const img = () => mode === 'set' ? newImg : mode === 'clear' ? '' : (saved.i || '');
+  const preview = () => { $o('#tdv').textContent = $o('#tR').value; applyTheme(cur(), img()); };
+  ['#tA', '#tB', '#tC', '#tD', '#tR'].forEach(i => $o(i).addEventListener('input', preview));
+  $o('#tF').onchange = async e => { const f = e.target.files[0]; if (!f) return; try { msg('Memproses gambar…'); newImg = await readImg(f); mode = 'set'; msg(''); preview(); } catch (x) { msg(x.message); } };
+  $o('#tClr').onclick = () => { mode = 'clear'; newImg = ''; preview(); };
+  $o('#tX').onclick = () => { applyTheme(saved.t, saved.i); o.remove(); };
+  const send = async (theme, body, label) => {
+    msg('Menyimpan…');
+    try {
+      const j = await call(Object.assign({ a: 'theme_set', theme }, body));
+      if (!j.ok) { msg(j.err || 'Gagal'); return; }
+      const im = body.clear ? '' : (body.img || saved.i || '');
+      saved = { v: j.ver, t: theme, i: im }; saveThemeCache(j.ver, theme, im); applyTheme(theme, im); mode = 'keep'; msg(label);
+    } catch (x) { msg('Gagal terhubung ke server'); }
+  };
+  $o('#tSave').onclick = () => send(cur(), { img: mode === 'set' ? newImg : undefined, clear: mode === 'clear' }, '✓ Tersimpan, berlaku untuk semua');
+  $o('#tRst').onclick = () => { if (confirm('Kembalikan warna dan gambar ke tampilan awal untuk semua pengguna?')) send({}, { clear: true }, '✓ Dikembalikan ke tampilan awal'); };
+  preview();
+}
+
 // ---------- UI tambahan ----------
 const w = document.createElement('div'); w.id = 'who'; $('ver').before(w);
 function who() {
@@ -317,6 +407,7 @@ function mk(id, txt, fn) {
 }
 mk('mUsers', '👥 Kelola pengguna', openUsers);
 mk('mImp', '📥 Import dari Excel', openImport);
+mk('mTheme', '🎨 Tampilan', openTheme);
 mk('mPass', '🔑 Ganti password saya', async () => {
   const p = prompt('Password baru (min 4 karakter):'); if (!p) return;
   try { const j = await call({ a: 'upass', p }); alert(j.ok ? 'Password diganti' : (j.err || 'Gagal')); } catch (e) { alert('Gagal terhubung'); }
@@ -356,7 +447,7 @@ function renderPet() {
 }
 function ui() {
   gs.hidden = !admin(); if (admin()) gs.value = curG();
-  $('mUsers').hidden = !admin(); $('mImp').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !admin();
+  $('mUsers').hidden = !admin(); $('mImp').hidden = !admin(); $('mTheme').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !admin();
   who();
 }
 
