@@ -11,6 +11,10 @@ const curG = () => { if (!sess) return ''; if (!admin()) return sess.gudang || '
 let lastErr = '', lastPull = 0, stat = null;
 
 // ---------- ekspedisi tambahan ----------
+// JNE YES & JNE Cargo digabung ke JNE (aturan deteksi nomor resi tetap, hanya nama kelompoknya yang disatukan)
+const ALIAS = { 'JNE YES': 'JNE', 'JNE Cargo': 'JNE' };
+RULES.forEach(r => { if (ALIAS[r[0]]) r[0] = ALIAS[r[0]]; });
+for (let i = CARRIERS.length - 1; i >= 0; i--) if (ALIAS[CARRIERS[i]]) CARRIERS.splice(i, 1);
 // Sentral Cargo: 11 angka berawalan 001 (contoh 00107682912). Tambah ekspedisi baru lain di sini dengan cara yang sama.
 const EXTRA = [['Sentral Cargo', /^001\d{8}$/]];
 EXTRA.forEach(([n, re]) => { if (!CARRIERS.includes(n)) CARRIERS.push(n); if (!RULES.some(r => r[0] === n)) RULES.push([n, re]); });
@@ -183,7 +187,7 @@ async function pull(day) {
     const j = await call({ a: 'list', d: day });
     if (!j.ok) return false;
     const pend = new Set(scans.filter(x => x.p).map(x => x.id));
-    scans = scans.filter(x => x.p || (day !== 'all' && x.d !== day)).concat(j.rows.filter(r => !pend.has(r.id)));
+    scans = scans.filter(x => x.p || (day !== 'all' && x.d !== day)).concat(j.rows.filter(r => !pend.has(r.id)).map(r => Object.assign(r, { c: ALIAS[r.c] || r.c })));
     lastPull = Date.now(); reindex(); save(); render(); pullStats(); return true;
   } catch (e) { return false; }
 }
@@ -204,9 +208,11 @@ const statOk = () => admin() && stat && stat.d === viewDay && stat.g === curG();
 function applyStat() {       // admin: angka utama dari server (ringan), bukan dihitung dari daftar resi
   if (!statOk()) return;
   $('tTotal').textContent = stat.t; $('tSiang').textContent = stat.s; $('tSore').textContent = stat.o;
-  const names = CARRIERS.concat(Object.keys(stat.c).filter(n => !CARRIERS.includes(n)));
+  const cm = {};
+  Object.keys(stat.c).forEach(n => { const k = ALIAS[n] || n, a = cm[k] = cm[k] || { Siang: 0, Sore: 0 }; a.Siang += stat.c[n].Siang; a.Sore += stat.c[n].Sore; });
+  const names = CARRIERS.concat(Object.keys(cm).filter(n => !CARRIERS.includes(n)));
   $('rekapBody').innerHTML = names.map(n => {
-    const a = stat.c[n] || { Siang: 0, Sore: 0 }, t = a.Siang + a.Sore;
+    const a = cm[n] || { Siang: 0, Sore: 0 }, t = a.Siang + a.Sore;
     return '<tr class="' + (t ? '' : 'zero') + '"><td>' + esc(n) + '</td><td>' + a.Siang + '</td><td>' + a.Sore + '</td><td><b>' + t + '</b></td></tr>';
   }).join('');
   $('rekapFoot').innerHTML = '<tr><td>TOTAL</td><td>' + stat.s + '</td><td>' + stat.o + '</td><td>' + stat.t + '</td></tr>';
