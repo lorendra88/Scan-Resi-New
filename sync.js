@@ -10,6 +10,12 @@ const GUD = ['Jakarta', 'Surabaya'], GKEY = 'scan-resi-g';
 const curG = () => { if (!sess) return ''; if (!admin()) return sess.gudang || ''; try { return localStorage.getItem(GKEY) || 'Semua'; } catch (e) { return 'Semua'; } };
 let lastErr = '', lastPull = 0, stat = null;
 
+// ---------- ekspedisi tambahan ----------
+// Sentral Cargo: 11 angka berawalan 001 (contoh 00107682912). Tambah ekspedisi baru lain di sini dengan cara yang sama.
+const EXTRA = [['Sentral Cargo', /^001\d{8}$/]];
+EXTRA.forEach(([n, re]) => { if (!CARRIERS.includes(n)) CARRIERS.push(n); if (!RULES.some(r => r[0] === n)) RULES.push([n, re]); });
+scans.forEach(x => { const c = detectCarrier(String(x.r)); if (c !== UNKNOWN && c !== x.c) x.c = c; });
+
 // ---------- gaya ----------
 const st = document.createElement('style');
 st.textContent = '.ov{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;padding:16px}' +
@@ -554,5 +560,5 @@ document.addEventListener('visibilitychange', wake); window.addEventListener('fo
 window.addEventListener('online', flush);
 
 if (sess) { claim(); save(); ui(); render(); flush().then(() => pull(viewDay)); pullKeys(); }
-else { ui(); showLogin(); }
+else { ui(); showLogin(); render(); }
 })();
