@@ -7,7 +7,9 @@ let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } 
 const admin = () => !!sess && sess.role === 'admin';
 const pendN = () => scans.filter(x => x.p).length;
 const GUD = ['Jakarta', 'Surabaya'], GKEY = 'scan-resi-g';
-const curG = () => { if (!sess) return ''; if (!admin()) return sess.gudang || ''; try { return localStorage.getItem(GKEY) || 'Semua'; } catch (e) { return 'Semua'; } };
+const viewer = () => !!sess && (sess.role === 'admin' || sess.role === 'spv');
+const isSpv = () => !!sess && sess.role === 'spv';
+const curG = () => { if (!sess) return ''; if (sess.role === 'user' || (isSpv() && sess.gudang !== 'Semua')) return sess.gudang || ''; try { return localStorage.getItem(GKEY) || 'Semua'; } catch (e) { return 'Semua'; } };
 let lastErr = '', lastPull = 0, stat = null;
 
 // ---------- ekspedisi tambahan ----------
@@ -29,6 +31,7 @@ st.textContent = '.ov{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.6
   '.ov .urow{display:flex;gap:6px;align-items:center;padding:5px 0;border-bottom:1px solid var(--line)}.ov .urow span{flex:1}' +
   '.ov .urow button{padding:3px 8px;font-size:12px}#who{text-align:center;font-size:12px;color:var(--muted);margin-top:6px}';
 document.head.appendChild(st);
+const st2 = document.createElement('style'); st2.textContent = '.spv #list button{display:none!important}'; document.head.appendChild(st2);
 // ---------- tema tampilan elegan ----------
 const th = document.createElement('style');
 th.textContent = `
@@ -107,7 +110,7 @@ async function call(b) {
     const r = await fetch(API_URL, { method: 'POST', signal: ctl.signal, body: JSON.stringify(Object.assign({ tok: sess && sess.tok, g: curG() }, b)) });
     const j = await r.json();
     if (j.err === 'auth') { sess = null; try { localStorage.removeItem(SK); } catch (e) {} showLogin('Sesi habis, silakan masuk lagi'); throw new Error('auth'); }
-    if (j.g && sess && !admin() && sess.gudang !== j.g) { sess.gudang = j.g; try { localStorage.setItem(SK, JSON.stringify(sess)); } catch (e) {} }
+    if (j.g && sess && sess.role !== 'admin' && sess.gudang !== j.g) { sess.gudang = j.g; try { localStorage.setItem(SK, JSON.stringify(sess)); } catch (e) {} }
     return j;
   } finally { clearTimeout(tm); }
 }
@@ -141,7 +144,7 @@ function showLogin(msg) {
   [N, P].forEach(i => i.addEventListener('keydown', e => { if (e.key === 'Enter') go(); }));
   setTimeout(() => N.focus(), 50);
 }
-function claim() { if (admin() && curG() === 'Semua') return; scans.forEach(x => { if (!x.u && x.c !== UNKNOWN) { x.u = sess.name; x.p = 1; x.g = curG(); } }); }
+function claim() { if (isSpv() || (admin() && curG() === 'Semua')) return; scans.forEach(x => { if (!x.u && x.c !== UNKNOWN) { x.u = sess.name; x.p = 1; x.g = curG(); } }); }
 function afterLogin() {
   scans = scans.filter(x => !x.u || x.u === sess.name);   // data sisa user lain di perangkat ini dibuang
   claim(); reindex(); save(); ui(); render();
@@ -196,6 +199,7 @@ async function pull(day) {
 const _add = addResi;
 addResi = function (code) {
   if (!sess) return;
+  if (isSpv()) { banner('bad', 'Akun supervisor hanya untuk melihat', 'Tidak bisa scan dengan akun ini'); beep('unk'); return; }
   if (admin() && curG() === 'Semua') { banner('bad', 'Pilih gudang dulu', 'Admin harus memilih Jakarta atau Surabaya sebelum scan'); beep('unk'); return; }
   const rk = dateKey(new Date()) + '|' + code, rm = remote.get(rk);
   if (rm && !idx.has(rk)) { dupMsg({ r: code }, { by: rm.by, t: rm.t }); return; }   // sudah ada di server → langsung bunyi
@@ -204,7 +208,7 @@ addResi = function (code) {
 };
 const _render = render;
 render = function () { _render(); applyStat(); renderPet(); who(); };
-const statOk = () => admin() && stat && stat.d === viewDay && stat.g === curG();
+const statOk = () => viewer() && stat && stat.d === viewDay && stat.g === curG();
 function applyStat() {       // admin: angka utama dari server (ringan), bukan dihitung dari daftar resi
   if (!statOk()) return;
   $('tTotal').textContent = stat.t; $('tSiang').textContent = stat.s; $('tSore').textContent = stat.o;
@@ -218,7 +222,7 @@ function applyStat() {       // admin: angka utama dari server (ringan), bukan d
   $('rekapFoot').innerHTML = '<tr><td>TOTAL</td><td>' + stat.s + '</td><td>' + stat.o + '</td><td>' + stat.t + '</td></tr>';
 }
 async function pullStats() {
-  if (!admin()) return false;
+  if (!viewer()) return false;
   const d = viewDay, g = curG();
   try {
     const j = await call({ a: 'stats', d });
@@ -229,7 +233,7 @@ async function pullStats() {
 const _rl = renderList;
 renderList = function (day) {
   _rl(day);
-  if (!admin()) return;
+  if (!viewer()) return;
   document.querySelectorAll('#list li').forEach(li => {
     const b = li.querySelector('[data-del]'); if (!b) return;
     const x = scans.find(s => s.id === b.dataset.del), sm = li.querySelector('.r small');
@@ -408,9 +412,9 @@ const w = document.createElement('div'); w.id = 'who'; $('ver').before(w);
 function who() {
   if (!sess) { w.textContent = ''; return; }
   const p = pendN(), g = curG();
-  let t = '👤 ' + sess.name + ' (' + (admin() ? 'admin' : 'user') + ')' + (!admin() && g ? ' · 📍 ' + g : '');
+  let t = '👤 ' + sess.name + ' (' + (admin() ? 'admin' : isSpv() ? 'supervisor' : 'user') + ')' + (!admin() && g ? ' · 📍 ' + g : '');
   t += p ? ' · ⏳ ' + p + ' belum terkirim' + (lastErr ? ' (⚠ ' + lastErr + ')' : '') : ' · ✓ tersinkron';
-  if (admin() && lastPull) t += ' · 🔄 ' + new Date(lastPull).toTimeString().slice(0, 8);
+  if (viewer() && lastPull) t += ' · 🔄 ' + new Date(lastPull).toTimeString().slice(0, 8);
   w.textContent = t;
 }
 function mk(id, txt, fn) {
@@ -458,8 +462,12 @@ function renderPet() {
     : '<tr><td colspan="4" class="empty">Belum ada scan</td></tr>';
 }
 function ui() {
-  gs.hidden = !admin(); if (admin()) gs.value = curG();
-  $('mUsers').hidden = !admin(); $('mImp').hidden = !admin(); $('mTheme').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !admin();
+  gs.hidden = !viewer() || (isSpv() && sess.gudang !== 'Semua'); if (viewer()) gs.value = curG();
+  [...gs.options].forEach(o => { o.hidden = false; });
+  document.body.classList.toggle('spv', isSpv());
+  ['btnCam', 'manual', 'btnHw'].forEach(id => { const e = $(id); if (e) e.style.display = isSpv() ? 'none' : ''; });
+  if (isSpv()) banner('idle', 'Mode lihat', 'Akun supervisor: memantau gudang ' + (sess.gudang === 'Semua' ? 'Jakarta & Surabaya' : sess.gudang));
+  $('mUsers').hidden = !admin(); $('mImp').hidden = !admin(); $('mTheme').hidden = !admin(); $('mReset').hidden = !admin(); tb.hidden = !viewer();
   who();
 }
 
@@ -510,15 +518,15 @@ async function openImport() {
 async function openUsers() {
   const o = overlay('<h2>Kelola Pengguna</h2><div id="ul">Memuat…</div>' +
     '<input id="nN" placeholder="Nama baru" autocapitalize="none"><input id="nP" placeholder="Password (min 4)">' +
-    '<select id="nR"><option value="user">user (pekerja)</option><option value="admin">admin</option></select>' +
-    '<select id="nG">' + GUD.map(g => '<option>' + g + '</option>').join('') + '</select>' +
+    '<select id="nR"><option value="user">user (pekerja)</option><option value="spv">supervisor (lihat saja)</option><option value="admin">admin</option></select>' +
+    '<select id="nG">' + GUD.map(g => '<option>' + g + '</option>').join('') + '<option value="Semua">Semua gudang (khusus supervisor)</option></select>' +
     '<div class="err"></div><button id="nAdd" class="pri" type="button">Tambah pengguna</button><button id="nX" type="button">Tutup</button>');
   const err = o.querySelector('.err'), ul = o.querySelector('#ul');
   async function load() {
     try {
       const j = await call({ a: 'ulist' });
-      ul.innerHTML = j.users.map(u => '<div class="urow"><span><b>' + esc(u.nama) + '</b> · ' + esc(u.peran) + '</span>' +
-        (u.peran === 'admin' ? '' : '<select data-gs="' + esc(u.nama) + '">' + GUD.map(g => '<option' + (g === u.gudang ? ' selected' : '') + '>' + g + '</option>').join('') + '</select>') +
+      ul.innerHTML = j.users.map(u => '<div class="urow"><span><b>' + esc(u.nama) + '</b> · ' + (u.peran === 'spv' ? 'supervisor' : esc(u.peran)) + '</span>' +
+        (u.peran === 'admin' ? '' : '<select data-gs="' + esc(u.nama) + '">' + GUD.concat(u.peran === 'spv' ? ['Semua'] : []).map(g => '<option' + (g === u.gudang ? ' selected' : '') + '>' + g + '</option>').join('') + '</select>') +
         '<button data-pw="' + esc(u.nama) + '">Reset PW</button><button class="danger" data-rm="' + esc(u.nama) + '">Hapus</button></div>').join('');
     } catch (e) { ul.textContent = 'Gagal memuat'; }
   }
@@ -559,8 +567,8 @@ $('list').addEventListener('click', e => {
 $('viewDate').addEventListener('change', () => pull(viewDay));
 
 setInterval(flush, 10000);
-setInterval(() => { if (admin() && document.visibilityState === 'visible') pullStats(); }, 30000);   // angka utama tiap 30 detik
-setInterval(() => { if (admin() && document.visibilityState === 'visible') pull(viewDay); }, 60000);  // detail lengkap tiap 1 menit
+setInterval(() => { if (viewer() && document.visibilityState === 'visible') pullStats(); }, 30000);   // angka utama tiap 30 detik
+setInterval(() => { if (viewer() && document.visibilityState === 'visible') pull(viewDay); }, 60000);  // detail lengkap tiap 1 menit
 const wake = () => { if (sess && document.visibilityState === 'visible') { flush().then(() => pull(viewDay)); pullKeys(); } };
 document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake);   // admin: pantau live
 window.addEventListener('online', flush);
