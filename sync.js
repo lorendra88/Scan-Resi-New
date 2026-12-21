@@ -583,6 +583,7 @@ const wake = () => { if (sess && document.visibilityState === 'visible') { flush
 document.addEventListener('visibilitychange', wake); window.addEventListener('focus', wake);   // admin: pantau live
 window.addEventListener('online', flush);
 
+try { $('ver').textContent += ' · sync v8 (cari)'; } catch (e) {}
 if (sess) { claim(); save(); ui(); render(); flush().then(() => pull(viewDay)); pullKeys(); }
 else { ui(); showLogin(); render(); }
 })();
