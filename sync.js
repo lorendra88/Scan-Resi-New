@@ -230,9 +230,19 @@ async function pullStats() {
     stat = Object.assign(j.stat, { d, g }); lastPull = Date.now(); render(); return true;
   } catch (e) { return false; }
 }
+// ---------- pencarian di Daftar Scan ----------
+const sBox = document.createElement('div');
+sBox.style.cssText = 'position:sticky;top:0;z-index:3;background:var(--card);padding:8px 10px;border-bottom:1px solid var(--line)';
+sBox.innerHTML = '<input id="qList" type="search" placeholder="Cari resi / petugas / ekspedisi…" autocomplete="off" autocapitalize="characters" spellcheck="false" style="width:100%"><div id="qCnt" style="font-size:12px;color:var(--muted);margin-top:4px;min-height:1em"></div>';
+$('listBox').prepend(sBox);
+const qv = () => ($('qList').value || '').trim().toUpperCase().replace(/\s+/g, '');
+$('qList').addEventListener('input', () => render());
 const _rl = renderList;
 renderList = function (day) {
-  _rl(day);
+  const q = qv();
+  const rows = q ? day.filter(x => (String(x.r) + (x.u || '') + (x.c || '')).toUpperCase().replace(/\s+/g, '').includes(q)) : day;
+  $('qCnt').textContent = q ? rows.length + ' hasil dari ' + day.length + ' scan' : '';
+  _rl(rows);
   if (!viewer()) return;
   document.querySelectorAll('#list li').forEach(li => {
     const b = li.querySelector('[data-del]'); if (!b) return;
