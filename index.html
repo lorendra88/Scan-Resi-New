@@ -182,6 +182,8 @@ footer button{flex:1;font-size:13.5px;padding:9px 6px}
 <script defer crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/barcode-detector@3.2.3/dist/iife/ponyfill.min.js"></script>
 <script defer crossorigin="anonymous" src="https://cdn.jsdelivr.net/npm/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 <script defer crossorigin="anonymous" src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script defer src="sync.js?v=8"></script>
+<script defer src="fix-spx.js?v=1"></script>
 <script>
 /*CORE_START*/
 // ====== ATURAN DETEKSI EXPEDISI (edit di sini kalau ada expedisi baru) ======
@@ -733,6 +735,5 @@ const standalone = (window.matchMedia && matchMedia('(display-mode: standalone)'
 const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 if (isIOS && !standalone) banner('idle', 'Pasang sebagai aplikasi', 'Tombol Share (kotak panah) → Add to Home Screen. Data scan di iPhone aman kalau dibuka dari ikon home screen');
 </script>
-<script defer src="sync.js"></script>
 </body>
 </html>
