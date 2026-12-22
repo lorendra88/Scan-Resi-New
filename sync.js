@@ -1,6 +1,7 @@
 /* sync.js — login + sinkron ke Google Sheets. Dipasang tanpa mengubah kode utama index.html. */
 (function () {
 'use strict';
+if (window.__syncOnce) return; window.__syncOnce = true;
 const API_URL = 'https://script.google.com/macros/s/AKfycbyIH9HAuGJ0j_ZKeuUwTBY7meaHBoMSJySf3QbdW4t8FNscGjPhiMoiiZ_szi8nn0Sp/exec';
 const SK = 'scan-resi-sess';
 let sess = null; try { sess = JSON.parse(localStorage.getItem(SK) || 'null'); } catch (e) {}
