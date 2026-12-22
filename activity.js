@@ -1,6 +1,7 @@
 /* activity.js — admin bisa lihat siapa saja yang membuka aplikasi. Pasang SETELAH sync.js. */
 (function () {
 'use strict';
+if (window.__actOnce) return; window.__actOnce = true;
 const API = 'https://script.google.com/macros/s/AKfycbyIH9HAuGJ0j_ZKeuUwTBY7meaHBoMSJySf3QbdW4t8FNscGjPhiMoiiZ_szi8nn0Sp/exec';
 const sess = () => { try { return JSON.parse(localStorage.getItem('scan-resi-sess') || 'null'); } catch (e) { return null; } };
 function dev() {
